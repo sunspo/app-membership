@@ -1,6 +1,6 @@
 {
 	"name": "@mailflare/plugin-app-membership",
-	"version": "1.0.0-capri.3",
+	"version": "1.0.0-capri.4",
 	"private": true,
 	"type": "module",
 	"exports": {
