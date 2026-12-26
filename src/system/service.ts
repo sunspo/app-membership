@@ -3,7 +3,7 @@ import { getDb } from "@mailflare/plugin-sdk/host/db";
 import { membershipPeople } from "@mailflare/plugin-sdk/host/db/schema";
 import { isMissingColumnError, isMissingTableError } from "@mailflare/plugin-sdk/host/lib/database-errors";
 import { recordPerson } from "./history";
-import { currentOfficer, normalizeEmailList, validEmailList } from "./history-utils";
+import { currentOfficer, normalizeEmailList, sortOfficers, validEmailList } from "./history-utils";
 import { listOfficersAsOf, listRosterAsOf } from "./history";
 
 export type NoticeRecipient = {
@@ -120,7 +120,7 @@ export const membershipService = {
 	async listOfficers(env: CloudflareEnv) {
 		try {
 			const officers = await listOfficersAsOf(env, null, false);
-			return officers.filter((officer) => currentOfficer({ endedAt: officer.endedAt }));
+			return sortOfficers(officers.filter((officer) => currentOfficer({ endedAt: officer.endedAt })), "role");
 		} catch (error) {
 			if (isMissingTableError(error)) return [];
 			throw error;
