@@ -7,9 +7,29 @@ import { getDb } from "@mailflare/plugin-sdk/host/db";
 import { membershipParcels } from "@mailflare/plugin-sdk/host/db/schema";
 import { createAuditLog } from "@mailflare/plugin-sdk/host/lib/mailboxes/audit";
 import { appGate } from "@mailflare/plugin-sdk/host/lib/apps/gate";
-import { canEditMembership } from "../../../../system/access";
-import { recordParcel } from "../../../../system/history";
-import { isTitleholderType } from "../../../../system/history-utils";
+import { canEditMembership, canReadMembership } from "../../../../system/access";
+import { listRosterAsOf, recordParcel } from "../../../../system/history";
+import { isTitleholderType, parseAsOf } from "../../../../system/history-utils";
+import { isMissingTableError } from "@mailflare/plugin-sdk/host/lib/database-errors";
+
+async function getHandler(request: Request, { params }: { params: Promise<{ id: string }> }) {
+	const env = getEnv();
+	const auth = await requireSessionUser(env, request);
+	if (auth.error) return auth.error;
+	if (!canReadMembership(auth.user)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+	const { id } = await params;
+	const asOfRaw = new URL(request.url).searchParams.get("asOf");
+	const asOf = parseAsOf(asOfRaw);
+	if (asOfRaw && !asOf) return NextResponse.json({ error: "Enter a valid as-of date and time" }, { status: 400 });
+	try {
+		const parcel = (await listRosterAsOf(env, asOf)).find((row) => row.id === id);
+		if (!parcel) return NextResponse.json({ error: "Not found" }, { status: 404 });
+		return NextResponse.json({ parcel });
+	} catch (error) {
+		if (isMissingTableError(error)) return NextResponse.json({ error: "Not found" }, { status: 404 });
+		throw error;
+	}
+}
 
 async function patchHandler(request: Request, { params }: { params: Promise<{ id: string }> }) {
 	const env = getEnv();
@@ -37,4 +57,5 @@ async function patchHandler(request: Request, { params }: { params: Promise<{ id
 	return NextResponse.json({ ok: true });
 }
 
+export const GET = appGate("app-membership", getHandler);
 export const PATCH = appGate("app-membership", patchHandler);

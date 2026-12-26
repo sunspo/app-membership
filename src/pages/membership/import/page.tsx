@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Button, Input, Panel } from "@mailflare/plugin-sdk/host/design-system";
+import { Alert, Button, Input, Panel, Spinner } from "@mailflare/plugin-sdk/host/design-system";
 import { authFetch } from "@mailflare/plugin-sdk/host/lib/auth/client";
 import { useLanguage } from "@mailflare/plugin-sdk/host/components/language-provider";
 import { useCurrentUser } from "@mailflare/plugin-sdk/host/hooks/use-current-user";
@@ -15,6 +15,8 @@ export default function ImportExportPage() {
 	const [asOf, setAsOf] = useState("");
 	const [rosterSummary, setRosterSummary] = useState<Summary | null>(null);
 	const [officerSummary, setOfficerSummary] = useState<Summary | null>(null);
+	const [importing, setImporting] = useState<"roster" | "officers" | null>(null);
+	const [importError, setImportError] = useState("");
 	const rosterFile = useRef<HTMLInputElement>(null);
 	const officerFile = useRef<HTMLInputElement>(null);
 
@@ -33,12 +35,26 @@ export default function ImportExportPage() {
 	}
 
 	async function importFile(kind: "roster" | "officers", file: File | undefined) {
-		if (!file) return;
-		const csv = await file.text();
-		const response = await authFetch("/api/membership/import", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind, csv }) });
-		const data = await response.json() as Summary;
-		if (kind === "officers") setOfficerSummary(data);
-		else setRosterSummary(data);
+		if (!file || importing) return;
+		setImporting(kind);
+		setImportError("");
+		if (kind === "officers") setOfficerSummary(null);
+		else setRosterSummary(null);
+		try {
+			const csv = await file.text();
+			const response = await authFetch("/api/membership/import", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind, csv }) });
+			const data = await response.json().catch(() => ({})) as Summary & { error?: string };
+			if (!response.ok) {
+				setImportError(data.error ?? t("membership.importFailed"));
+				return;
+			}
+			if (kind === "officers") setOfficerSummary(data);
+			else setRosterSummary(data);
+		} catch {
+			setImportError(t("membership.importFailed"));
+		} finally {
+			setImporting(null);
+		}
 	}
 
 	return (
@@ -49,25 +65,28 @@ export default function ImportExportPage() {
 				</div>
 				<div className="mx-auto w-full max-w-5xl space-y-6 px-5 py-6">
 					<Input type="datetime-local" value={asOf} onChange={(event) => setAsOf(event.target.value)} aria-label={t("membership.asOf")} />
+					{importError && <Alert tone="danger" role="alert">{importError}</Alert>}
 					<Panel className="space-y-3 p-4">
 						<p className="font-medium text-fg">{t("membership.roster")}</p>
 						<p className="text-sm text-fg-muted">{t("membership.importHelp")}</p>
 						<div className="flex flex-wrap gap-2">
 							<Button type="button" onClick={() => void download("roster")}>{t("membership.exportRoster")}</Button>
-							{canEdit && <Button type="button" variant="outline" onClick={() => rosterFile.current?.click()}>{t("membership.importRoster")}</Button>}
+							{canEdit && <Button type="button" variant="outline" disabled={!!importing} onClick={() => rosterFile.current?.click()}>{t("membership.importRoster")}</Button>}
 							<Input ref={rosterFile} type="file" accept=".csv,text/csv" className="hidden" aria-label={t("membership.importRoster")} onChange={(event) => { void importFile("roster", event.target.files?.[0]); event.target.value = ""; }} />
 						</div>
-						{rosterSummary && <p className="text-sm text-fg-muted">{t("membership.importSummary")}: {rosterSummary.created} / {rosterSummary.updated} / {rosterSummary.skipped}</p>}
+						{importing === "roster" && <div className="flex items-center gap-2 text-sm text-fg-muted"><Spinner />{t("membership.importing")}</div>}
+						{rosterSummary && <Alert tone={rosterSummary.errors?.length ? "warning" : "success"}>{t("membership.importDone")}: {t("membership.importSummary")} {rosterSummary.created} / {rosterSummary.updated} / {rosterSummary.skipped}</Alert>}
 						{rosterSummary?.errors?.map((error) => <p key={error} className="text-sm text-danger">{error}</p>)}
 					</Panel>
 					<Panel className="space-y-3 p-4">
 						<p className="font-medium text-fg">{t("membership.officers")}</p>
 						<div className="flex flex-wrap gap-2">
 							<Button type="button" onClick={() => void download("officers")}>{t("membership.exportOfficers")}</Button>
-							{canEdit && <Button type="button" variant="outline" onClick={() => officerFile.current?.click()}>{t("membership.importOfficers")}</Button>}
+							{canEdit && <Button type="button" variant="outline" disabled={!!importing} onClick={() => officerFile.current?.click()}>{t("membership.importOfficers")}</Button>}
 							<Input ref={officerFile} type="file" accept=".csv,text/csv" className="hidden" aria-label={t("membership.importOfficers")} onChange={(event) => { void importFile("officers", event.target.files?.[0]); event.target.value = ""; }} />
 						</div>
-						{officerSummary && <p className="text-sm text-fg-muted">{t("membership.importSummary")}: {officerSummary.created} / {officerSummary.updated} / {officerSummary.skipped}</p>}
+						{importing === "officers" && <div className="flex items-center gap-2 text-sm text-fg-muted"><Spinner />{t("membership.importing")}</div>}
+						{officerSummary && <Alert tone={officerSummary.errors?.length ? "warning" : "success"}>{t("membership.importDone")}: {t("membership.importSummary")} {officerSummary.created} / {officerSummary.updated} / {officerSummary.skipped}</Alert>}
 						{officerSummary?.errors?.map((error) => <p key={error} className="text-sm text-danger">{error}</p>)}
 					</Panel>
 				</div>

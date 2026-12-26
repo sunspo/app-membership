@@ -35,7 +35,9 @@ export function MembershipNav({ onNavigate }: { onNavigate?: () => void }) {
 				)}
 				<nav aria-label={t("membership.title")} className="space-y-0.5">
 					{links.map(({ href, label, icon: Icon, exact }) => {
-						const active = exact ? pathname === href : pathname === href || pathname.startsWith(`${href}/`);
+						const active = href === "/membership"
+							? pathname === "/membership" || pathname.startsWith("/membership/parcel/")
+							: exact ? pathname === href : pathname === href || pathname.startsWith(`${href}/`);
 						return (
 							<Link key={href} href={href} onClick={onNavigate} aria-current={active ? "page" : undefined} title={compact ? label : undefined} className={clsx("flex h-10 items-center gap-3 rounded-full text-sm", compact ? "w-10 justify-center" : "px-4", active ? "bg-accent-tint font-semibold text-accent-strong" : "text-fg-secondary hover:bg-surface-muted")}>
 								<Icon size={16} />{!compact && label}

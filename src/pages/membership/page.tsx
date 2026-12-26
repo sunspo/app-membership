@@ -2,25 +2,28 @@
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import { useRouter } from "next/navigation";
 import { HeaderSearch } from "@mailflare/plugin-sdk/host/components/header-search";
-import { Button, Checkbox, Input, Label, Panel, Select } from "@mailflare/plugin-sdk/host/design-system";
+import { Button, DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger, EmptyState, Input, Select, Table } from "@mailflare/plugin-sdk/host/design-system";
 import { authFetch } from "@mailflare/plugin-sdk/host/lib/auth/client";
 import { useLanguage } from "@mailflare/plugin-sdk/host/components/language-provider";
 import { Printer } from "@mailflare/plugin-sdk/host/components/icons";
-import { useCurrentUser } from "@mailflare/plugin-sdk/host/hooks/use-current-user";
-import { membershipCanEdit } from "../membership-access";
+import {
+	DEFAULT_ROSTER_PREFS,
+	MEMBER_COLUMNS,
+	PARCEL_COLUMNS,
+	parseRosterPrefs,
+	sortRosterMembers,
+	sortRosterParcels,
+	type MemberColumn,
+	type ParcelColumn,
+	type RosterPrefs,
+} from "../../system/history-utils";
+import { deliveryLabel, occupancyLabel, typeLabel } from "../membership-labels";
 
 const subscribeToHeaderSlot = () => () => { };
 const getHeaderSlot = () => document.getElementById("membership-header-slot");
 const getServerHeaderSlot = () => null;
-
-const TITLEHOLDER_TYPES = ["individual", "co_owners", "trust", "llc", "corporation", "partnership", "estate"] as const;
-const VOTING_TITLES = [
-	"Owner", "Member", "Co-owner", "Joint owner", "Trustee", "Co-trustee",
-	"Manager", "Managing member", "Authorized representative", "Designated voting representative",
-	"Corporate officer", "Authorized agent", "Designated representative",
-	"General partner", "Designated agent", "Executor", "Administrator", "Personal representative",
-];
 
 type Person = {
 	id: string;
@@ -28,45 +31,52 @@ type Person = {
 	email: string | null;
 	mailingAddress: string | null;
 	preferredDelivery: string;
-	alternateDelivery: string | null;
-	alternateAddress: string | null;
-	legalRepName: string | null;
-	legalRepEmail: string | null;
-	legalRepAddress: string | null;
-	secondaryEmail: string | null;
-	secondaryMailingAddress: string | null;
 	votingTitle: string | null;
 	legalNoticeEligible: boolean;
 	votingEligible: boolean;
 	listOptOut: boolean;
 	emailValid: boolean;
-	solicitedAt: string | number | null;
 };
 type Parcel = { id: string; propertyAddress: string; occupancy: string; titleholderType: string; titleholderName: string | null; people: Person[] };
+type MemberRow = Person & { parcelId: string; propertyAddress: string; occupancy: string; titleholderType: string; titleholderName: string | null };
 
-function typeLabel(t: ReturnType<typeof useLanguage>["t"], type: string) {
-	if (type === "co_owners") return t("membership.typeCoOwners");
-	if (type === "trust") return t("membership.typeTrust");
-	if (type === "llc") return t("membership.typeLlc");
-	if (type === "corporation") return t("membership.typeCorporation");
-	if (type === "partnership") return t("membership.typePartnership");
-	if (type === "estate") return t("membership.typeEstate");
-	return t("membership.typeIndividual");
+function columnLabel(t: ReturnType<typeof useLanguage>["t"], column: string) {
+	if (column === "address") return t("membership.propertyAddress");
+	if (column === "occupancy") return t("membership.occupancy");
+	if (column === "titleholderType") return t("membership.titleholderType");
+	if (column === "titleholderName") return t("membership.titleholderName");
+	if (column === "people") return t("membership.people");
+	if (column === "name") return t("membership.ownerName");
+	if (column === "votingTitle") return t("membership.votingTitle");
+	if (column === "email") return t("membership.email");
+	if (column === "delivery") return t("membership.delivery");
+	if (column === "mailingAddress") return t("membership.mailingAddress");
+	if (column === "legalNoticeEligible") return t("membership.legalNoticeEligible");
+	if (column === "votingEligible") return t("membership.votingEligible");
+	if (column === "listOptOut") return t("membership.listStatus");
+	return t("membership.emailStatus");
+}
+
+function yesNo(t: ReturnType<typeof useLanguage>["t"], value: boolean) {
+	return value ? t("membership.yes") : t("membership.no");
+}
+
+function joined(values: Array<string | null | undefined>) {
+	return [...new Set(values.map((value) => value?.trim()).filter((value): value is string => !!value))].join(", ");
 }
 
 export default function MembershipPage() {
 	const { t } = useLanguage();
-	const canEdit = membershipCanEdit(useCurrentUser());
+	const router = useRouter();
 	const [roster, setRoster] = useState<Parcel[]>([]);
+	const [prefs, setPrefs] = useState<RosterPrefs>(DEFAULT_ROSTER_PREFS);
 	const [search, setSearch] = useState("");
 	const [occupancy, setOccupancy] = useState("all");
 	const [delivery, setDelivery] = useState("all");
 	const [optOut, setOptOut] = useState("all");
 	const [emailState, setEmailState] = useState("all");
 	const [asOf, setAsOf] = useState("");
-	const [error, setError] = useState("");
-	const [addingFor, setAddingFor] = useState("");
-	const [newName, setNewName] = useState("");
+	const [saved, setSaved] = useState("");
 	const headerTarget = useSyncExternalStore(subscribeToHeaderSlot, getHeaderSlot, getServerHeaderSlot);
 	const query = search.trim().toLowerCase();
 	const visibleRoster = useMemo(() => roster.filter((parcel) => {
@@ -100,6 +110,15 @@ export default function MembershipPage() {
 				|| (person.votingTitle ?? "").toLowerCase().includes(query);
 		}),
 	})), [roster, query, occupancy, delivery, optOut, emailState]);
+	const parcelRows = useMemo(() => sortRosterParcels(visibleRoster, prefs.parcelSort), [visibleRoster, prefs.parcelSort]);
+	const memberRows = useMemo(() => sortRosterMembers(visibleRoster.flatMap((parcel) => parcel.people.map((person) => ({
+		...person,
+		parcelId: parcel.id,
+		propertyAddress: parcel.propertyAddress,
+		occupancy: parcel.occupancy,
+		titleholderType: parcel.titleholderType,
+		titleholderName: parcel.titleholderName,
+	}))), prefs.memberSort), [visibleRoster, prefs.memberSort]);
 
 	async function load(nextAsOf = asOf) {
 		const params = nextAsOf ? `?asOf=${encodeURIComponent(new Date(nextAsOf).toISOString())}` : "";
@@ -115,45 +134,69 @@ export default function MembershipPage() {
 			const data = await response.json() as { roster: Parcel[] };
 			setRoster(data.roster ?? []);
 		});
+		void authFetch("/api/membership/prefs").then(async (response) => {
+			if (!response.ok) return;
+			const data = await response.json() as { prefs: RosterPrefs };
+			setPrefs(parseRosterPrefs(data.prefs));
+		});
 	}, []);
 
-	async function patchPerson(id: string, patch: Record<string, unknown>) {
-		if (!canEdit || asOf) return;
-		const response = await authFetch(`/api/membership/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) });
-		if (!response.ok) {
-			const data = await response.json().catch(() => ({})) as { error?: string };
-			setError(data.error ?? t("membership.saveFailed"));
-			return;
-		}
-		setError("");
-		await load();
+	async function saveDefault() {
+		const response = await authFetch("/api/membership/prefs", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(prefs) });
+		if (!response.ok) return;
+		const data = await response.json() as { prefs: RosterPrefs };
+		setPrefs(parseRosterPrefs(data.prefs));
+		setSaved(t("membership.defaultSaved"));
 	}
 
-	async function patchParcel(id: string, patch: Record<string, unknown>) {
-		if (!canEdit || asOf) return;
-		const response = await authFetch(`/api/membership/parcel/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) });
-		if (!response.ok) {
-			const data = await response.json().catch(() => ({})) as { error?: string };
-			setError(data.error ?? t("membership.saveFailed"));
-			return;
-		}
-		setError("");
-		await load();
+	function toggleParcelColumn(column: ParcelColumn, checked: boolean) {
+		setPrefs((current) => {
+			const next = checked ? [...current.parcelColumns, column] : current.parcelColumns.filter((item) => item !== column);
+			return { ...current, parcelColumns: next.length ? next : current.parcelColumns };
+		});
+		setSaved("");
 	}
 
-	async function addPerson(parcelId: string) {
-		if (!canEdit || asOf || !newName.trim()) return;
-		const response = await authFetch("/api/membership", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ parcelId, name: newName.trim() }) });
-		if (!response.ok) {
-			const data = await response.json().catch(() => ({})) as { error?: string };
-			setError(data.error ?? t("membership.saveFailed"));
-			return;
-		}
-		setError("");
-		setNewName("");
-		setAddingFor("");
-		await load();
+	function toggleMemberColumn(column: MemberColumn, checked: boolean) {
+		setPrefs((current) => {
+			const next = checked ? [...current.memberColumns, column] : current.memberColumns.filter((item) => item !== column);
+			return { ...current, memberColumns: next.length ? next : current.memberColumns };
+		});
+		setSaved("");
 	}
+
+	function parcelCell(parcel: Parcel, column: ParcelColumn) {
+		if (column === "address") return parcel.propertyAddress;
+		if (column === "occupancy") return occupancyLabel(t, parcel.occupancy);
+		if (column === "titleholderType") return typeLabel(t, parcel.titleholderType);
+		if (column === "titleholderName") return parcel.titleholderName ?? "";
+		if (column === "people") return parcel.people.map((person) => person.name).join(", ");
+		if (column === "mailingAddress") return joined(parcel.people.map((person) => person.mailingAddress));
+		if (column === "email") return joined(parcel.people.map((person) => person.email)) || t("membership.noEmail");
+		if (column === "delivery") return joined(parcel.people.map((person) => deliveryLabel(t, person.preferredDelivery)));
+		if (column === "legalNoticeEligible") return parcel.people.filter((person) => person.legalNoticeEligible !== false).map((person) => person.name).join(", ");
+		if (column === "votingEligible") return parcel.people.filter((person) => person.votingEligible !== false).map((person) => person.name).join(", ");
+		if (column === "listOptOut") return parcel.people.some((person) => person.listOptOut) ? t("membership.filterOptedOut") : t("membership.filterListed");
+		return parcel.people.some((person) => !person.email) ? t("membership.filterMissingEmail") : parcel.people.some((person) => !person.emailValid) ? t("membership.filterInvalidEmail") : t("membership.emailOk");
+	}
+
+	function memberCell(member: MemberRow, column: MemberColumn) {
+		if (column === "name") return member.name;
+		if (column === "address") return member.propertyAddress;
+		if (column === "votingTitle") return member.votingTitle ?? "";
+		if (column === "email") return member.email ?? t("membership.noEmail");
+		if (column === "delivery") return deliveryLabel(t, member.preferredDelivery);
+		if (column === "occupancy") return occupancyLabel(t, member.occupancy);
+		if (column === "titleholderType") return typeLabel(t, member.titleholderType);
+		if (column === "titleholderName") return member.titleholderName ?? "";
+		if (column === "mailingAddress") return member.mailingAddress ?? "";
+		if (column === "legalNoticeEligible") return yesNo(t, member.legalNoticeEligible !== false);
+		if (column === "votingEligible") return yesNo(t, member.votingEligible !== false);
+		if (column === "listOptOut") return member.listOptOut ? t("membership.filterOptedOut") : t("membership.filterListed");
+		return !member.email ? t("membership.filterMissingEmail") : !member.emailValid ? t("membership.filterInvalidEmail") : t("membership.emailOk");
+	}
+
+	const columns = prefs.view === "parcels" ? prefs.parcelColumns : prefs.memberColumns;
 
 	return (
 		<div className="relative flex h-full min-h-0 flex-col">
@@ -166,8 +209,24 @@ export default function MembershipPage() {
 					<h1 className="text-xl font-normal text-fg max-md:text-lg">{t("membership.roster")}</h1>
 					<Button type="button" variant="outline" className="print:hidden" onClick={() => window.print()}><Printer size={16} />{t("membership.print")}</Button>
 				</div>
-				<div className="mx-auto w-full max-w-5xl space-y-6 px-5 py-6">
+				<div className="mx-auto w-full max-w-6xl space-y-6 px-5 py-6">
 					<div className="grid gap-2 md:grid-cols-2 print:hidden">
+						<Select value={prefs.view} onChange={(event) => { setPrefs((current) => ({ ...current, view: event.target.value === "members" ? "members" : "parcels" })); setSaved(""); }}>
+							<option value="parcels">{t("membership.viewParcels")}</option>
+							<option value="members">{t("membership.viewMembers")}</option>
+						</Select>
+						{prefs.view === "parcels" ? (
+							<Select value={prefs.parcelSort} onChange={(event) => { setPrefs((current) => ({ ...current, parcelSort: event.target.value === "address" ? "address" : "street" })); setSaved(""); }}>
+								<option value="street">{t("membership.sortStreet")}</option>
+								<option value="address">{t("membership.sortAddress")}</option>
+							</Select>
+						) : (
+							<Select value={prefs.memberSort} onChange={(event) => { setPrefs((current) => ({ ...current, memberSort: event.target.value === "first" || event.target.value === "address" ? event.target.value : "name" })); setSaved(""); }}>
+								<option value="name">{t("membership.sortLastFirst")}</option>
+								<option value="first">{t("membership.sortFirstLast")}</option>
+								<option value="address">{t("membership.sortStreet")}</option>
+							</Select>
+						)}
 						<Select value={occupancy} onChange={(event) => setOccupancy(event.target.value)}>
 							<option value="all">{t("membership.filterAllOccupancy")}</option>
 							<option value="owner_occupied">{t("membership.ownerOccupied")}</option>
@@ -192,86 +251,42 @@ export default function MembershipPage() {
 							<option value="invalid">{t("membership.filterInvalidEmail")}</option>
 						</Select>
 						<Input type="datetime-local" value={asOf} onChange={(event) => { setAsOf(event.target.value); void load(event.target.value); }} aria-label={t("membership.asOf")} />
+						<div className="flex flex-wrap items-center gap-2">
+							<DropdownMenu>
+								<DropdownMenuTrigger asChild><Button type="button" variant="outline">{t("membership.columns")}</Button></DropdownMenuTrigger>
+								<DropdownMenuContent>
+									{prefs.view === "parcels" ? PARCEL_COLUMNS.map((column) => (
+										<DropdownMenuCheckboxItem key={column} checked={prefs.parcelColumns.includes(column)} onCheckedChange={(checked) => toggleParcelColumn(column, !!checked)}>{columnLabel(t, column)}</DropdownMenuCheckboxItem>
+									)) : MEMBER_COLUMNS.map((column) => (
+										<DropdownMenuCheckboxItem key={column} checked={prefs.memberColumns.includes(column)} onCheckedChange={(checked) => toggleMemberColumn(column, !!checked)}>{columnLabel(t, column)}</DropdownMenuCheckboxItem>
+									))}
+								</DropdownMenuContent>
+							</DropdownMenu>
+							<Button type="button" variant="outline" onClick={() => void saveDefault()}>{t("membership.saveDefault")}</Button>
+							{saved && <span className="text-sm text-fg-muted">{saved}</span>}
+						</div>
 					</div>
 					{asOf && <p className="text-sm text-fg-muted">{t("membership.asOf")}: {asOf}</p>}
-					{error && <p className="text-sm text-danger">{error}</p>}
-					{visibleRoster.map((parcel) => (
-						<Panel key={parcel.id} className="space-y-3 p-4">
-							<p className="font-medium text-fg">{parcel.propertyAddress}</p>
-							<p className="text-sm text-fg-muted">{parcel.occupancy}</p>
-							<p className="text-sm text-fg">{typeLabel(t, parcel.titleholderType)}{parcel.titleholderName ? ` · ${parcel.titleholderName}` : ""}</p>
-							<p className="text-sm text-fg-muted">{t("membership.oneVote")}</p>
-							{canEdit && !asOf && (
-								<div className="grid gap-2 md:grid-cols-2 print:hidden">
-									<Select value={parcel.titleholderType || "individual"} onChange={(event) => void patchParcel(parcel.id, { titleholderType: event.target.value })}>
-										{TITLEHOLDER_TYPES.map((type) => <option key={type} value={type}>{typeLabel(t, type)}</option>)}
-									</Select>
-									<Input defaultValue={parcel.titleholderName ?? ""} placeholder={t("membership.titleholderName")} onBlur={(event) => void patchParcel(parcel.id, { titleholderName: event.target.value })} />
-								</div>
-							)}
-							{parcel.people.map((person) => (
-								<div key={person.id} className="space-y-2 border-t border-line-subtle pt-2 text-sm">
-									<div className="flex flex-wrap items-center gap-2">
-										<span>{person.name}</span>
-										<span className="text-fg-muted">{person.votingTitle ?? t("membership.votingTitle")}</span>
-										<span className="text-fg-muted">{person.email ?? t("membership.noEmail")}</span>
-										<span>{person.preferredDelivery}</span>
-										{person.legalNoticeEligible !== false && <span>{t("membership.legalNoticeEligible")}</span>}
-										{person.votingEligible !== false && <span>{t("membership.votingEligible")}</span>}
-										{!person.emailValid && <span className="text-danger">{t("membership.emailInvalid")}</span>}
-										{person.solicitedAt && <span className="text-fg-muted">{t("membership.solicited")}</span>}
-									</div>
-									{canEdit && !asOf && (
-										<>
-											<div className="grid gap-2 md:grid-cols-2 print:hidden">
-												<Input defaultValue={person.name} placeholder={t("membership.ownerName")} onBlur={(event) => void patchPerson(person.id, { name: event.target.value })} />
-												<Select value={person.votingTitle || ""} onChange={(event) => void patchPerson(person.id, { votingTitle: event.target.value })}>
-													<option value="">{t("membership.votingTitle")}</option>
-													{VOTING_TITLES.map((title) => <option key={title} value={title}>{title}</option>)}
-												</Select>
-												<Input defaultValue={person.email ?? ""} placeholder={t("membership.email")} onBlur={(event) => void patchPerson(person.id, { email: event.target.value })} />
-												<Input defaultValue={person.mailingAddress ?? ""} placeholder={t("membership.mailingAddress")} onBlur={(event) => void patchPerson(person.id, { mailingAddress: event.target.value })} />
-												<Input defaultValue={person.alternateAddress ?? ""} placeholder={t("membership.alternateAddress")} onBlur={(event) => void patchPerson(person.id, { alternateAddress: event.target.value, alternateDelivery: "email" })} />
-												<Input defaultValue={person.legalRepName ?? ""} placeholder={t("membership.legalRepName")} onBlur={(event) => void patchPerson(person.id, { legalRepName: event.target.value })} />
-												<Input defaultValue={person.legalRepEmail ?? ""} placeholder={t("membership.legalRepEmail")} onBlur={(event) => void patchPerson(person.id, { legalRepEmail: event.target.value })} />
-												<Input defaultValue={person.legalRepAddress ?? ""} placeholder={t("membership.legalRepAddress")} onBlur={(event) => void patchPerson(person.id, { legalRepAddress: event.target.value })} />
-												<Input defaultValue={person.secondaryEmail ?? ""} placeholder={t("membership.secondaryEmail")} onBlur={(event) => void patchPerson(person.id, { secondaryEmail: event.target.value })} />
-												<Input defaultValue={person.secondaryMailingAddress ?? ""} placeholder={t("membership.secondaryMailing")} onBlur={(event) => void patchPerson(person.id, { secondaryMailingAddress: event.target.value })} />
-											</div>
-											<p className="text-xs text-fg-muted print:hidden">{t("membership.emailListHelp")}</p>
-											<div className="flex flex-wrap gap-3 print:hidden">
-												<Label className="flex items-center gap-2">
-													<Checkbox checked={person.legalNoticeEligible !== false} onChange={(event) => void patchPerson(person.id, { legalNoticeEligible: event.target.checked })} />
-													{t("membership.legalNoticeEligible")}
-												</Label>
-												<Label className="flex items-center gap-2">
-													<Checkbox checked={person.votingEligible !== false} onChange={(event) => void patchPerson(person.id, { votingEligible: event.target.checked })} />
-													{t("membership.votingEligible")}
-												</Label>
-											</div>
-											<div className="flex flex-wrap gap-2 print:hidden">
-												<Button type="button" onClick={() => void patchPerson(person.id, { listOptOut: !person.listOptOut })}>{person.listOptOut ? t("membership.optedOut") : t("membership.optOut")}</Button>
-												<Button type="button" onClick={() => void patchPerson(person.id, { solicited: true })}>{t("membership.markSolicited")}</Button>
-												{person.email && <Button type="button" onClick={() => void patchPerson(person.id, { emailValid: false })}>{t("membership.markBounce")}</Button>}
-											</div>
-										</>
-									)}
-								</div>
-							))}
-							{canEdit && !asOf && (
-								<div className="flex flex-wrap gap-2 print:hidden">
-									{addingFor === parcel.id ? (
-										<>
-											<Input value={newName} onChange={(event) => setNewName(event.target.value)} placeholder={t("membership.ownerName")} />
-											<Button type="button" onClick={() => void addPerson(parcel.id)}>{t("membership.addPerson")}</Button>
-										</>
-									) : (
-										<Button type="button" variant="outline" onClick={() => { setAddingFor(parcel.id); setNewName(""); }}>{t("membership.addPerson")}</Button>
-									)}
-								</div>
-							)}
-						</Panel>
-					))}
+					{(prefs.view === "parcels" ? parcelRows.length : memberRows.length) === 0 ? (
+						<EmptyState>{t("membership.noMatches")}</EmptyState>
+					) : (
+						<Table>
+							<thead>
+								<tr>{columns.map((column) => <th key={column}>{columnLabel(t, column)}</th>)}</tr>
+							</thead>
+							<tbody>
+								{prefs.view === "parcels" ? parcelRows.map((parcel) => (
+									<tr key={parcel.id} className="cursor-pointer" onClick={() => router.push(`/membership/parcel/${parcel.id}${asOf ? `?asOf=${encodeURIComponent(asOf)}` : ""}`)}>
+										{prefs.parcelColumns.map((column) => <td key={column}>{parcelCell(parcel, column)}</td>)}
+									</tr>
+								)) : memberRows.map((member) => (
+									<tr key={member.id} className="cursor-pointer" onClick={() => router.push(`/membership/parcel/${member.parcelId}?person=${encodeURIComponent(member.id)}${asOf ? `&asOf=${encodeURIComponent(asOf)}` : ""}`)}>
+										{prefs.memberColumns.map((column) => <td key={column}>{memberCell(member, column)}</td>)}
+									</tr>
+								))}
+							</tbody>
+						</Table>
+					)}
 				</div>
 			</div>
 		</div>

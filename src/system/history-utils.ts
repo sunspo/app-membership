@@ -223,7 +223,7 @@ export function reconstructRoster(
 			if (person.parcelId !== id) continue;
 			members.push({ id: personId, ...person });
 		}
-		members.sort((a, b) => a.name.localeCompare(b.name));
+		members.sort((a, b) => comparePersonName(a.name, b.name));
 		roster.push({
 			id,
 			propertyAddress: snap.propertyAddress,
@@ -233,8 +233,7 @@ export function reconstructRoster(
 			people: members,
 		});
 	}
-	roster.sort((a, b) => a.propertyAddress.localeCompare(b.propertyAddress));
-	return roster;
+	return sortRosterParcels(roster);
 }
 
 export function reconstructOfficers(rows: RevisionRow[], asOf: number, inOfficeOnly: boolean): OfficerRow[] {
@@ -402,4 +401,88 @@ export function parseAsOf(value: string | null): Date | null {
 export function currentOfficer(officer: { endedAt: Date | number | null }, now = new Date()): boolean {
 	const ended = seconds(officer.endedAt);
 	return ended == null || ended > Math.floor(now.getTime() / 1000);
+}
+
+export type RosterView = "parcels" | "members";
+export type ParcelSort = "street" | "address";
+export type MemberSort = "name" | "first" | "address";
+export const PARCEL_COLUMNS = ["address", "occupancy", "titleholderType", "titleholderName", "people", "mailingAddress", "email", "delivery", "legalNoticeEligible", "votingEligible", "listOptOut", "emailStatus"] as const;
+export const MEMBER_COLUMNS = ["name", "address", "votingTitle", "email", "delivery", "occupancy", "titleholderType", "titleholderName", "mailingAddress", "legalNoticeEligible", "votingEligible", "listOptOut", "emailStatus"] as const;
+export type ParcelColumn = typeof PARCEL_COLUMNS[number];
+export type MemberColumn = typeof MEMBER_COLUMNS[number];
+export type RosterPrefs = {
+	view: RosterView;
+	parcelSort: ParcelSort;
+	memberSort: MemberSort;
+	parcelColumns: ParcelColumn[];
+	memberColumns: MemberColumn[];
+};
+
+export const DEFAULT_PARCEL_COLUMNS: ParcelColumn[] = ["address", "occupancy", "titleholderType", "titleholderName", "people"];
+export const DEFAULT_MEMBER_COLUMNS: MemberColumn[] = ["name", "address", "votingTitle", "email", "delivery"];
+export const DEFAULT_ROSTER_PREFS: RosterPrefs = {
+	view: "parcels",
+	parcelSort: "street",
+	memberSort: "name",
+	parcelColumns: DEFAULT_PARCEL_COLUMNS,
+	memberColumns: DEFAULT_MEMBER_COLUMNS,
+};
+
+export function parseStreetAddress(address: string): { street: string; number: number | null } {
+	const trimmed = address.trim();
+	const match = /^(\d+)\s+(.*)$/.exec(trimmed);
+	if (!match) return { street: trimmed, number: null };
+	return { street: match[2].trim(), number: Number(match[1]) };
+}
+
+export function compareParcelAddress(left: string, right: string, sort: ParcelSort = "street"): number {
+	if (sort === "address") return left.localeCompare(right, undefined, { sensitivity: "base" });
+	const a = parseStreetAddress(left);
+	const b = parseStreetAddress(right);
+	return a.street.localeCompare(b.street, undefined, { sensitivity: "base" })
+		|| ((a.number ?? Number.POSITIVE_INFINITY) - (b.number ?? Number.POSITIVE_INFINITY))
+		|| left.localeCompare(right, undefined, { sensitivity: "base" });
+}
+
+export function splitPersonName(name: string): { last: string; first: string } {
+	const parts = name.trim().split(/\s+/).filter(Boolean);
+	if (parts.length <= 1) return { last: parts[0] ?? "", first: "" };
+	return { last: parts[parts.length - 1], first: parts.slice(0, -1).join(" ") };
+}
+
+export function comparePersonName(left: string, right: string, sort: MemberSort = "name"): number {
+	if (sort === "first") return left.localeCompare(right, undefined, { sensitivity: "base" });
+	const a = splitPersonName(left);
+	const b = splitPersonName(right);
+	return a.last.localeCompare(b.last, undefined, { sensitivity: "base" })
+		|| a.first.localeCompare(b.first, undefined, { sensitivity: "base" })
+		|| left.localeCompare(right, undefined, { sensitivity: "base" });
+}
+
+export function sortRosterParcels<T extends { propertyAddress: string }>(parcels: T[], sort: ParcelSort = "street"): T[] {
+	return [...parcels].sort((left, right) => compareParcelAddress(left.propertyAddress, right.propertyAddress, sort));
+}
+
+export function sortRosterMembers<T extends { name: string; propertyAddress: string }>(members: T[], sort: MemberSort = "name"): T[] {
+	return [...members].sort((left, right) => {
+		if (sort === "address") return compareParcelAddress(left.propertyAddress, right.propertyAddress, "street") || comparePersonName(left.name, right.name, "name");
+		return comparePersonName(left.name, right.name, sort) || compareParcelAddress(left.propertyAddress, right.propertyAddress, "street");
+	});
+}
+
+function allowedColumns<T extends string>(value: unknown, allowed: readonly T[], fallback: T[]): T[] {
+	if (!Array.isArray(value)) return [...fallback];
+	const next = value.filter((item): item is T => typeof item === "string" && (allowed as readonly string[]).includes(item));
+	return next.length ? [...new Set(next)] : [...fallback];
+}
+
+export function parseRosterPrefs(value: unknown): RosterPrefs {
+	const raw = value && typeof value === "object" ? value as Record<string, unknown> : {};
+	return {
+		view: raw.view === "members" ? "members" : "parcels",
+		parcelSort: raw.parcelSort === "address" ? "address" : "street",
+		memberSort: raw.memberSort === "first" || raw.memberSort === "address" ? raw.memberSort : "name",
+		parcelColumns: allowedColumns(raw.parcelColumns, PARCEL_COLUMNS, DEFAULT_PARCEL_COLUMNS),
+		memberColumns: allowedColumns(raw.memberColumns, MEMBER_COLUMNS, DEFAULT_MEMBER_COLUMNS),
+	};
 }
