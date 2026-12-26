@@ -8,6 +8,7 @@ import { membershipPeople } from "@mailflare/plugin-sdk/host/db/schema";
 import { createAuditLog } from "@mailflare/plugin-sdk/host/lib/mailboxes/audit";
 import { appGate } from "@mailflare/plugin-sdk/host/lib/apps/gate";
 import { canEditMembership } from "../../../system/access";
+import { recordPerson } from "../../../system/history";
 
 async function patchHandler(request: Request, { params }: { params: Promise<{ id: string }> }) {
 	const env = getEnv();
@@ -17,6 +18,9 @@ async function patchHandler(request: Request, { params }: { params: Promise<{ id
 	if (!canEditMembership(auth.user)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 	const { id } = await params;
 	const body = await request.json().catch(() => ({})) as Record<string, unknown>;
+	const db = getDb(env);
+	const [person] = await db.select().from(membershipPeople).where(eq(membershipPeople.id, id)).limit(1);
+	if (!person) return NextResponse.json({ error: "Not found" }, { status: 404 });
 	const patch: Record<string, unknown> = { updatedAt: new Date() };
 	for (const key of ["name", "mailingAddress", "email", "preferredDelivery", "alternateDelivery", "alternateAddress", "legalRepName", "legalRepAddress", "legalRepEmail", "secondaryEmail", "secondaryMailingAddress"] as const) {
 		if (key in body) patch[key] = body[key];
@@ -24,7 +28,9 @@ async function patchHandler(request: Request, { params }: { params: Promise<{ id
 	if (typeof body.emailValid === "boolean") patch.emailValid = body.emailValid;
 	if (typeof body.listOptOut === "boolean") patch.listOptOut = body.listOptOut;
 	if (body.solicited === true) patch.solicitedAt = new Date();
-	await getDb(env).update(membershipPeople).set(patch).where(eq(membershipPeople.id, id));
+	const next = { ...person, ...patch };
+	await db.update(membershipPeople).set(patch).where(eq(membershipPeople.id, id));
+	await recordPerson(env, next, auth.user.id);
 	await createAuditLog(env, { actorUserId: auth.user.id, action: "membership.update", metadata: { personId: id } });
 	return NextResponse.json({ ok: true });
 }
