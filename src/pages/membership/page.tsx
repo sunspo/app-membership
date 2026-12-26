@@ -1,9 +1,15 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
+import { HeaderSearch } from "@mailflare/plugin-sdk/host/components/header-search";
 import { Button, Input, PageHeader, Panel, Select } from "@mailflare/plugin-sdk/host/design-system";
 import { authFetch } from "@mailflare/plugin-sdk/host/lib/auth/client";
 import { useLanguage } from "@mailflare/plugin-sdk/host/components/language-provider";
+
+const subscribeToHeaderSlot = () => () => { };
+const getHeaderSlot = () => document.getElementById("membership-header-slot");
+const getServerHeaderSlot = () => null;
 
 type Person = {
 	id: string;
@@ -37,6 +43,13 @@ export default function MembershipPage() {
 	const [preferredDelivery, setPreferredDelivery] = useState("mail");
 	const [office, setOffice] = useState("President");
 	const [officerName, setOfficerName] = useState("");
+	const [search, setSearch] = useState("");
+	const headerTarget = useSyncExternalStore(subscribeToHeaderSlot, getHeaderSlot, getServerHeaderSlot);
+	const query = search.trim().toLowerCase();
+	const visibleRoster = useMemo(() => roster.filter((parcel) => {
+		if (!query) return true;
+		return parcel.propertyAddress.toLowerCase().includes(query) || parcel.people.some((person) => person.name.toLowerCase().includes(query) || (person.email ?? "").toLowerCase().includes(query));
+	}), [roster, query]);
 
 	async function load() {
 		const response = await authFetch("/api/membership");
@@ -46,7 +59,14 @@ export default function MembershipPage() {
 		setOfficers(data.officers ?? []);
 	}
 
-	useEffect(() => { void load(); }, []);
+	useEffect(() => {
+		void authFetch("/api/membership").then(async (response) => {
+			if (!response.ok) return;
+			const data = await response.json() as { roster: Parcel[]; officers: Officer[] };
+			setRoster(data.roster ?? []);
+			setOfficers(data.officers ?? []);
+		});
+	}, []);
 
 	async function addParcel(event: React.FormEvent) {
 		event.preventDefault();
@@ -75,9 +95,18 @@ export default function MembershipPage() {
 	}
 
 	return (
-		<div className="mx-auto max-w-4xl space-y-6 p-6">
-			<PageHeader title={t("membership.title")} description={t("membership.description")} />
-			<Panel className="space-y-3 p-4">
+		<div className="relative flex h-full min-h-0 flex-col">
+			{headerTarget && createPortal(
+				<HeaderSearch value={search} onChange={setSearch} label={t("common.search")} />,
+				headerTarget,
+			)}
+			<div className="flex min-h-0 flex-1 flex-col overflow-y-auto rounded-t-3xl bg-surface">
+				<div className="flex min-h-[4.25rem] shrink-0 items-center border-b border-line px-5 py-3">
+					<h1 className="text-xl font-normal text-fg max-md:text-lg">{t("membership.title")}</h1>
+				</div>
+				<div className="mx-auto w-full max-w-5xl space-y-6 px-5 py-6">
+			<PageHeader title={t("membership.title")} description={t("membership.description")} className="mb-0 mt-0" />
+			<Panel id="membership-add" className="space-y-3 p-4">
 				<form className="grid gap-2 md:grid-cols-2" onSubmit={(event) => void addParcel(event)}>
 					<Input value={propertyAddress} onChange={(event) => setPropertyAddress(event.target.value)} placeholder={t("membership.propertyAddress")} />
 					<Select value={occupancy} onChange={(event) => setOccupancy(event.target.value)}>
@@ -97,7 +126,7 @@ export default function MembershipPage() {
 					<Button type="submit">{t("membership.addParcel")}</Button>
 				</form>
 			</Panel>
-			{roster.map((parcel) => (
+			{visibleRoster.map((parcel) => (
 				<Panel key={parcel.id} className="space-y-3 p-4">
 					<p className="font-medium text-fg">{parcel.propertyAddress}</p>
 					<p className="text-sm text-fg-muted">{parcel.occupancy}</p>
@@ -143,6 +172,8 @@ export default function MembershipPage() {
 				</form>
 				{officers.map((officer) => <p key={officer.id} className="text-sm">{officer.office}: {officer.name}</p>)}
 			</Panel>
+				</div>
+			</div>
 		</div>
 	);
 }
