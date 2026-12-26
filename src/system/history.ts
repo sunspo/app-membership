@@ -11,6 +11,7 @@ import {
 import { newId } from "@mailflare/plugin-sdk/host/lib/ids";
 import { isMissingColumnError, isMissingTableError } from "@mailflare/plugin-sdk/host/lib/database-errors";
 import {
+	comparePersonName,
 	csvRecords,
 	decideImport,
 	defaultVotingTitle,
@@ -28,6 +29,7 @@ import {
 	reconstructRoster,
 	rosterToCsv,
 	seconds,
+	sortRosterParcels,
 	type Delivery,
 	type Occupancy,
 	type OfficerRow,
@@ -119,12 +121,12 @@ async function loadLiveRoster(db: Db): Promise<RosterParcel[]> {
 	try {
 		const parcels = await db.select().from(membershipParcels);
 		const people = await db.select().from(membershipPeople);
-		return parcels.map((parcel) => {
+		return sortRosterParcels(parcels.map((parcel) => {
 			const members = people.filter((person) => person.parcelId === parcel.id).map((person) => ({
 				id: person.id,
 				...JSON.parse(personSnapshot(person)),
 			}));
-			members.sort((a, b) => a.name.localeCompare(b.name));
+			members.sort((a, b) => comparePersonName(a.name, b.name));
 			return {
 				id: parcel.id,
 				propertyAddress: parcel.propertyAddress,
@@ -133,7 +135,7 @@ async function loadLiveRoster(db: Db): Promise<RosterParcel[]> {
 				titleholderName: parcel.titleholderName ?? members[0]?.name ?? null,
 				people: members,
 			};
-		}).sort((a, b) => a.propertyAddress.localeCompare(b.propertyAddress));
+		}));
 	} catch (error) {
 		if (!isMissingColumnError(error)) throw error;
 		const parcels = await db.select({
@@ -159,12 +161,12 @@ async function loadLiveRoster(db: Db): Promise<RosterParcel[]> {
 			secondaryMailingAddress: membershipPeople.secondaryMailingAddress,
 			solicitedAt: membershipPeople.solicitedAt,
 		}).from(membershipPeople);
-		return parcels.map((parcel) => {
+		return sortRosterParcels(parcels.map((parcel) => {
 			const members = people.filter((person) => person.parcelId === parcel.id).map((person) => ({
 				id: person.id,
 				...JSON.parse(personSnapshot(person)),
 			}));
-			members.sort((a, b) => a.name.localeCompare(b.name));
+			members.sort((a, b) => comparePersonName(a.name, b.name));
 			return {
 				id: parcel.id,
 				propertyAddress: parcel.propertyAddress,
@@ -173,7 +175,7 @@ async function loadLiveRoster(db: Db): Promise<RosterParcel[]> {
 				titleholderName: members[0]?.name ?? null,
 				people: members,
 			};
-		}).sort((a, b) => a.propertyAddress.localeCompare(b.propertyAddress));
+		}));
 	}
 }
 
