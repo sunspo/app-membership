@@ -2,7 +2,7 @@ import { definePlugin } from "@mailflare/plugin-sdk";
 
 export default definePlugin({
 	id: "app-membership",
-	version: "1.0.0-capri.3",
+	version: "1.0.0-capri.4",
 	mailflare: ">=0.5.0",
 	name: "Membership",
 	description: "Association roster, notice delivery, and membership-list opt-out.",

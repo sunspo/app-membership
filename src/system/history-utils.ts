@@ -2,8 +2,17 @@ export const OFFICER_ROLE_ORDER = ["President", "Vice President", "Secretary", "
 export type OfficerSort = "role" | "term-role" | "role-term";
 export type Occupancy = "owner_occupied" | "rented" | "vacant" | "undeveloped";
 export type Delivery = "mail" | "email" | "both";
+export const TITLEHOLDER_TYPES = ["individual", "co_owners", "trust", "llc", "corporation", "partnership", "estate"] as const;
+export type TitleholderType = typeof TITLEHOLDER_TYPES[number];
+export const VOTING_TITLES = [
+	"Owner", "Member", "Co-owner", "Joint owner", "Trustee", "Co-trustee",
+	"Manager", "Managing member", "Authorized representative", "Designated voting representative",
+	"Corporate officer", "Authorized agent", "Designated representative",
+	"General partner", "Designated agent", "Executor", "Administrator", "Personal representative",
+] as const;
+export type VotingTitle = typeof VOTING_TITLES[number];
 
-export type ParcelSnapshot = { propertyAddress: string; occupancy: Occupancy };
+export type ParcelSnapshot = { propertyAddress: string; occupancy: Occupancy; titleholderType: TitleholderType; titleholderName: string | null };
 export type PersonSnapshot = {
 	parcelId: string;
 	name: string;
@@ -19,6 +28,9 @@ export type PersonSnapshot = {
 	listOptOut: boolean;
 	secondaryEmail: string | null;
 	secondaryMailingAddress: string | null;
+	votingTitle: string | null;
+	legalNoticeEligible: boolean;
+	votingEligible: boolean;
 	solicitedAt: number | null;
 };
 export type OfficerSnapshot = {
@@ -36,6 +48,8 @@ export type RosterParcel = {
 	id: string;
 	propertyAddress: string;
 	occupancy: string;
+	titleholderType: TitleholderType;
+	titleholderName: string | null;
 	people: Array<PersonSnapshot & { id: string }>;
 };
 
@@ -51,8 +65,66 @@ export function dateFromSeconds(value: number | null | undefined): Date | null {
 	return value == null ? null : new Date(value * 1000);
 }
 
-export function parcelSnapshot(row: { propertyAddress: string; occupancy: string }): string {
-	return JSON.stringify({ propertyAddress: row.propertyAddress, occupancy: row.occupancy });
+export function isTitleholderType(value: string | null | undefined): value is TitleholderType {
+	return TITLEHOLDER_TYPES.includes(value as TitleholderType);
+}
+
+export function defaultVotingTitle(type: TitleholderType): VotingTitle {
+	if (type === "co_owners") return "Co-owner";
+	if (type === "trust") return "Trustee";
+	if (type === "llc") return "Managing member";
+	if (type === "corporation") return "Corporate officer";
+	if (type === "partnership") return "General partner";
+	if (type === "estate") return "Personal representative";
+	return "Owner";
+}
+
+export function inferTitleholderType(names: string[]): TitleholderType {
+	const blob = names.join(" ").toLowerCase();
+	if (/\b(trust|trustee)\b/.test(blob)) return "trust";
+	if (/\b(llc|l\.l\.c\.)\b/.test(blob)) return "llc";
+	if (/\b(inc|corp|corporation|incorporated)\b/.test(blob)) return "corporation";
+	if (/\b(partnership|llp)\b/.test(blob) || /\blp\b/.test(blob)) return "partnership";
+	if (/\b(estate|executor|administrator)\b/.test(blob)) return "estate";
+	if (names.filter((name) => name.trim()).length > 1) return "co_owners";
+	return "individual";
+}
+
+export function splitEmailList(value: string | null | undefined): string[] {
+	const seen = new Set<string>();
+	const emails: string[] = [];
+	for (const part of (value ?? "").split(/[;,]/)) {
+		const email = part.trim();
+		if (!email) continue;
+		const key = email.toLowerCase();
+		if (seen.has(key)) continue;
+		seen.add(key);
+		emails.push(email);
+	}
+	return emails;
+}
+
+export function normalizeEmailList(value: string | null | undefined): string | null {
+	const emails = splitEmailList(value);
+	return emails.length ? emails.join("; ") : null;
+}
+
+export function validEmailList(value: string | null | undefined): string[] {
+	return splitEmailList(value).filter((email) => /^\S+@\S+\.\S+$/.test(email));
+}
+
+export function parcelHasRequiredPeople(people: Array<{ legalNoticeEligible?: boolean | null; votingEligible?: boolean | null }>): boolean {
+	return people.some((person) => person.legalNoticeEligible !== false) && people.some((person) => person.votingEligible !== false);
+}
+
+export function parcelSnapshot(row: { propertyAddress: string; occupancy: string; titleholderType?: string | null; titleholderName?: string | null }): string {
+	const snap: ParcelSnapshot = {
+		propertyAddress: row.propertyAddress,
+		occupancy: (row.occupancy as Occupancy) || "owner_occupied",
+		titleholderType: isTitleholderType(row.titleholderType) ? row.titleholderType : "individual",
+		titleholderName: row.titleholderName ?? null,
+	};
+	return JSON.stringify(snap);
 }
 
 export function personSnapshot(row: {
@@ -70,6 +142,9 @@ export function personSnapshot(row: {
 	listOptOut?: boolean | null;
 	secondaryEmail?: string | null;
 	secondaryMailingAddress?: string | null;
+	votingTitle?: string | null;
+	legalNoticeEligible?: boolean | null;
+	votingEligible?: boolean | null;
 	solicitedAt?: Date | number | null;
 }): string {
 	const snap: PersonSnapshot = {
@@ -87,6 +162,9 @@ export function personSnapshot(row: {
 		listOptOut: !!row.listOptOut,
 		secondaryEmail: row.secondaryEmail ?? null,
 		secondaryMailingAddress: row.secondaryMailingAddress ?? null,
+		votingTitle: row.votingTitle ?? null,
+		legalNoticeEligible: row.legalNoticeEligible !== false,
+		votingEligible: row.votingEligible !== false,
 		solicitedAt: seconds(row.solicitedAt ?? null),
 	};
 	return JSON.stringify(snap);
@@ -137,16 +215,23 @@ export function reconstructRoster(
 	const roster: RosterParcel[] = [];
 	for (const [id, revision] of parcelLatest) {
 		if (revision.removed) continue;
-		const snap = JSON.parse(revision.snapshot) as ParcelSnapshot;
+		const snap = JSON.parse(revision.snapshot) as Partial<ParcelSnapshot> & { propertyAddress: string; occupancy: string };
 		const members: Array<PersonSnapshot & { id: string }> = [];
 		for (const [personId, personRevision] of personLatest) {
 			if (personRevision.removed) continue;
-			const person = JSON.parse(personRevision.snapshot) as PersonSnapshot;
+			const person = JSON.parse(personSnapshot(JSON.parse(personRevision.snapshot) as Parameters<typeof personSnapshot>[0])) as PersonSnapshot;
 			if (person.parcelId !== id) continue;
 			members.push({ id: personId, ...person });
 		}
 		members.sort((a, b) => a.name.localeCompare(b.name));
-		roster.push({ id, propertyAddress: snap.propertyAddress, occupancy: snap.occupancy, people: members });
+		roster.push({
+			id,
+			propertyAddress: snap.propertyAddress,
+			occupancy: snap.occupancy,
+			titleholderType: isTitleholderType(snap.titleholderType) ? snap.titleholderType : (members.length > 1 ? "co_owners" : "individual"),
+			titleholderName: snap.titleholderName ?? members[0]?.name ?? null,
+			people: members,
+		});
 	}
 	roster.sort((a, b) => a.propertyAddress.localeCompare(b.propertyAddress));
 	return roster;
@@ -269,7 +354,8 @@ export function csvRecords(text: string): Record<string, string>[] {
 }
 
 export const ROSTER_CSV_HEADERS = [
-	"parcelId", "personId", "propertyAddress", "occupancy", "name", "mailingAddress", "email", "emailValid",
+	"parcelId", "personId", "propertyAddress", "occupancy", "titleholderType", "titleholderName",
+	"name", "votingTitle", "legalNoticeEligible", "votingEligible", "mailingAddress", "email", "emailValid",
 	"preferredDelivery", "alternateDelivery", "alternateAddress", "legalRepName", "legalRepAddress", "legalRepEmail",
 	"listOptOut", "secondaryEmail", "secondaryMailingAddress", "solicitedAt",
 ];
@@ -281,7 +367,8 @@ export function rosterToCsv(roster: RosterParcel[]): string {
 	for (const parcel of roster) {
 		for (const person of parcel.people) {
 			rows.push([
-				parcel.id, person.id, parcel.propertyAddress, parcel.occupancy, person.name, person.mailingAddress, person.email,
+				parcel.id, person.id, parcel.propertyAddress, parcel.occupancy, parcel.titleholderType, parcel.titleholderName,
+				person.name, person.votingTitle, person.legalNoticeEligible, person.votingEligible, person.mailingAddress, person.email,
 				person.emailValid, person.preferredDelivery, person.alternateDelivery, person.alternateAddress, person.legalRepName,
 				person.legalRepAddress, person.legalRepEmail, person.listOptOut, person.secondaryEmail, person.secondaryMailingAddress,
 				person.solicitedAt,
