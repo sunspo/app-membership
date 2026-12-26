@@ -1,0 +1,48 @@
+{
+	"name": "@mailflare/plugin-app-membership",
+	"version": "1.0.0-capri.1",
+	"private": true,
+	"type": "module",
+	"exports": {
+		".": "./src/index.ts",
+		"./routes": "./src/routes.ts",
+		"./pages": "./src/pages.tsx"
+	},
+	"mailflare": {
+		"id": "app-membership",
+		"name": "Membership",
+		"description": "Association roster, notice delivery, and membership-list opt-out.",
+		"kind": "app",
+		"requires": {},
+		"uses": {
+			"app-email": "^1.0.0",
+			"app-drive": "^1.0.0"
+		},
+		"mailflare": ">=0.5.0",
+		"capabilities": [],
+		"tables": [
+			"membership_parcels",
+			"membership_people",
+			"membership_officers"
+		],
+		"app": {
+			"href": "/membership",
+			"labelKey": "membership.title",
+			"menu": true,
+			"order": 15,
+			"routes": [
+				"membership"
+			],
+			"pages": [
+				"/membership"
+			]
+		},
+		"sdk": "^1.0.0",
+		"isolated": true,
+		"repository": "sunspo/app-membership"
+	},
+	"dependencies": {
+		"@mailflare/plugin-sdk": "*"
+	},
+	"license": "AGPL-3.0-only"
+}
