@@ -25,9 +25,9 @@ function MembershipFrame({ children }: { children: React.ReactNode }) {
 	const { mobile, toggle } = useSidebar();
 	const assistant = useAssistantPanel();
 	return (
-		<div className="safe-area grid h-dvh grid-cols-[minmax(0,1fr)] overflow-hidden bg-[#f6f8fc] transition-[grid-template-columns] md:grid-cols-[var(--sidebar-width)_minmax(0,1fr)]" style={{ transitionDuration: "var(--sidebar-transition-duration)" }}>
+		<div className="safe-area grid h-dvh grid-cols-[minmax(0,1fr)] overflow-hidden bg-canvas transition-[grid-template-columns] md:grid-cols-[var(--sidebar-width)_minmax(0,1fr)] print:block print:h-auto print:overflow-visible" style={{ transitionDuration: "var(--sidebar-transition-duration)" }}>
 			<SkipToContent />
-			<SidebarAside>
+			<SidebarAside className="print:hidden">
 				<div className="flex h-full min-h-0 flex-col">
 					<div className="shrink-0 px-3 pt-4"><SidebarHeader href="/membership" /></div>
 					<MembershipNav onNavigate={mobile ? toggle : undefined} />
@@ -35,7 +35,7 @@ function MembershipFrame({ children }: { children: React.ReactNode }) {
 				<SidebarResizeBoundary />
 			</SidebarAside>
 			<div className="flex min-h-0 min-w-0 flex-col">
-				<header className="flex h-16 w-full shrink-0 items-center gap-3 pr-4 text-sm">
+				<header className="flex h-16 w-full shrink-0 items-center gap-3 pr-4 text-sm print:hidden">
 					<MobileMenuButton className="ml-2" />
 					<div id="membership-header-slot" className="flex min-w-0 flex-1 items-center" />
 					<LicenseIndicator />

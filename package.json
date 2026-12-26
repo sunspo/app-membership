@@ -1,6 +1,6 @@
 {
 	"name": "@mailflare/plugin-app-membership",
-	"version": "1.0.0-capri.2",
+	"version": "1.0.0-capri.3",
 	"private": true,
 	"type": "module",
 	"exports": {
@@ -23,7 +23,10 @@
 		"tables": [
 			"membership_parcels",
 			"membership_people",
-			"membership_officers"
+			"membership_officers",
+			"membership_parcel_revisions",
+			"membership_person_revisions",
+			"membership_officer_revisions"
 		],
 		"app": {
 			"href": "/membership",
@@ -34,7 +37,10 @@
 				"membership"
 			],
 			"pages": [
-				"/membership"
+				"/membership",
+				"/membership/new",
+				"/membership/officers",
+				"/membership/import"
 			]
 		},
 		"sdk": "^1.0.0",

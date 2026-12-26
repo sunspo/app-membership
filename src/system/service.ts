@@ -1,7 +1,10 @@
-import { eq, isNull } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { getDb } from "@mailflare/plugin-sdk/host/db";
-import { membershipOfficers, membershipParcels, membershipPeople } from "@mailflare/plugin-sdk/host/db/schema";
+import { membershipPeople } from "@mailflare/plugin-sdk/host/db/schema";
 import { isMissingTableError } from "@mailflare/plugin-sdk/host/lib/database-errors";
+import { recordPerson } from "./history";
+import { currentOfficer } from "./history-utils";
+import { listOfficersAsOf, listRosterAsOf } from "./history";
 
 export type NoticeRecipient = {
 	personId: string;
@@ -70,20 +73,23 @@ export const membershipService = {
 		}
 	},
 	async recordDeliveryPreference(env: CloudflareEnv, personId: string, patch: Partial<{ preferredDelivery: "mail" | "email" | "both"; mailingAddress: string | null; email: string | null; emailValid: boolean }>) {
-		await getDb(env).update(membershipPeople).set({ ...patch, updatedAt: new Date() }).where(eq(membershipPeople.id, personId));
+		const db = getDb(env);
+		const [person] = await db.select().from(membershipPeople).where(eq(membershipPeople.id, personId)).limit(1);
+		if (!person) return;
+		const next = { ...person, ...patch, updatedAt: new Date() };
+		await db.update(membershipPeople).set({ ...patch, updatedAt: next.updatedAt }).where(eq(membershipPeople.id, personId));
+		await recordPerson(env, next, null);
 	},
 	async listOfficers(env: CloudflareEnv) {
 		try {
-			return await getDb(env).select().from(membershipOfficers).where(isNull(membershipOfficers.endedAt));
+			const officers = await listOfficersAsOf(env, null, false);
+			return officers.filter((officer) => currentOfficer({ endedAt: officer.endedAt }));
 		} catch (error) {
 			if (isMissingTableError(error)) return [];
 			throw error;
 		}
 	},
 	async listRoster(env: CloudflareEnv) {
-		const db = getDb(env);
-		const parcels = await db.select().from(membershipParcels);
-		const people = await db.select().from(membershipPeople);
-		return parcels.map((parcel) => ({ ...parcel, people: people.filter((person) => person.parcelId === parcel.id) }));
+		return listRosterAsOf(env, null);
 	},
 };
