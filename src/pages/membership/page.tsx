@@ -20,6 +20,17 @@ import {
 	type RosterPrefs,
 } from "../../system/history-utils";
 import { deliveryLabel, occupancyLabel, typeLabel } from "../membership-labels";
+import {
+	ROSTER_PRINT_CSS,
+	printColumnLabel,
+	printDeliveryLabel,
+	printEmailStatus,
+	printListLabel,
+	printOccupancyLabel,
+	printTypeLabel,
+	printYesNo,
+	rosterCellClass,
+} from "../membership-print";
 
 const subscribeToHeaderSlot = () => () => { };
 const getHeaderSlot = () => document.getElementById("membership-header-slot");
@@ -59,6 +70,20 @@ function columnLabel(t: ReturnType<typeof useLanguage>["t"], column: string) {
 
 function yesNo(t: ReturnType<typeof useLanguage>["t"], value: boolean) {
 	return value ? t("membership.yes") : t("membership.no");
+}
+
+function screenPrint(screen: string, printed: string) {
+	if (screen === printed) return screen;
+	return (
+		<>
+			<span className="print:hidden">{screen}</span>
+			<span className="hidden print:inline">{printed}</span>
+		</>
+	);
+}
+
+function joinedPrint(values: string[]) {
+	return [...new Set(values.map((value) => value.trim()).filter(Boolean))].join(", ");
 }
 
 function joined(values: Array<string | null | undefined>) {
@@ -167,39 +192,42 @@ export default function MembershipPage() {
 
 	function parcelCell(parcel: Parcel, column: ParcelColumn) {
 		if (column === "address") return parcel.propertyAddress;
-		if (column === "occupancy") return occupancyLabel(t, parcel.occupancy);
-		if (column === "titleholderType") return typeLabel(t, parcel.titleholderType);
+		if (column === "occupancy") return screenPrint(occupancyLabel(t, parcel.occupancy), printOccupancyLabel(parcel.occupancy));
+		if (column === "titleholderType") return screenPrint(typeLabel(t, parcel.titleholderType), printTypeLabel(parcel.titleholderType));
 		if (column === "titleholderName") return parcel.titleholderName ?? "";
 		if (column === "people") return parcel.people.map((person) => person.name).join(", ");
 		if (column === "mailingAddress") return joined(parcel.people.map((person) => person.mailingAddress));
-		if (column === "email") return joined(parcel.people.map((person) => person.email)) || t("membership.noEmail");
-		if (column === "delivery") return joined(parcel.people.map((person) => deliveryLabel(t, person.preferredDelivery)));
+		if (column === "email") return screenPrint(joined(parcel.people.map((person) => person.email)) || t("membership.noEmail"), joined(parcel.people.map((person) => person.email)) || "None");
+		if (column === "delivery") return screenPrint(joined(parcel.people.map((person) => deliveryLabel(t, person.preferredDelivery))), joinedPrint(parcel.people.map((person) => printDeliveryLabel(person.preferredDelivery))));
 		if (column === "legalNoticeEligible") return parcel.people.filter((person) => person.legalNoticeEligible !== false).map((person) => person.name).join(", ");
 		if (column === "votingEligible") return parcel.people.filter((person) => person.votingEligible !== false).map((person) => person.name).join(", ");
-		if (column === "listOptOut") return parcel.people.some((person) => person.listOptOut) ? t("membership.filterOptedOut") : t("membership.filterListed");
-		return parcel.people.some((person) => !person.email) ? t("membership.filterMissingEmail") : parcel.people.some((person) => !person.emailValid) ? t("membership.filterInvalidEmail") : t("membership.emailOk");
+		if (column === "listOptOut") return screenPrint(parcel.people.some((person) => person.listOptOut) ? t("membership.filterOptedOut") : t("membership.filterListed"), printListLabel(parcel.people.some((person) => person.listOptOut)));
+		const missing = parcel.people.some((person) => !person.email);
+		const invalid = parcel.people.some((person) => !person.emailValid);
+		return screenPrint(missing ? t("membership.filterMissingEmail") : invalid ? t("membership.filterInvalidEmail") : t("membership.emailOk"), printEmailStatus(missing, invalid));
 	}
 
 	function memberCell(member: MemberRow, column: MemberColumn) {
 		if (column === "name") return member.name;
 		if (column === "address") return member.propertyAddress;
 		if (column === "votingTitle") return member.votingTitle ?? "";
-		if (column === "email") return member.email ?? t("membership.noEmail");
-		if (column === "delivery") return deliveryLabel(t, member.preferredDelivery);
-		if (column === "occupancy") return occupancyLabel(t, member.occupancy);
-		if (column === "titleholderType") return typeLabel(t, member.titleholderType);
+		if (column === "email") return screenPrint(member.email ?? t("membership.noEmail"), member.email ?? "None");
+		if (column === "delivery") return screenPrint(deliveryLabel(t, member.preferredDelivery), printDeliveryLabel(member.preferredDelivery));
+		if (column === "occupancy") return screenPrint(occupancyLabel(t, member.occupancy), printOccupancyLabel(member.occupancy));
+		if (column === "titleholderType") return screenPrint(typeLabel(t, member.titleholderType), printTypeLabel(member.titleholderType));
 		if (column === "titleholderName") return member.titleholderName ?? "";
 		if (column === "mailingAddress") return member.mailingAddress ?? "";
-		if (column === "legalNoticeEligible") return yesNo(t, member.legalNoticeEligible !== false);
-		if (column === "votingEligible") return yesNo(t, member.votingEligible !== false);
-		if (column === "listOptOut") return member.listOptOut ? t("membership.filterOptedOut") : t("membership.filterListed");
-		return !member.email ? t("membership.filterMissingEmail") : !member.emailValid ? t("membership.filterInvalidEmail") : t("membership.emailOk");
+		if (column === "legalNoticeEligible") return screenPrint(yesNo(t, member.legalNoticeEligible !== false), printYesNo(member.legalNoticeEligible !== false));
+		if (column === "votingEligible") return screenPrint(yesNo(t, member.votingEligible !== false), printYesNo(member.votingEligible !== false));
+		if (column === "listOptOut") return screenPrint(member.listOptOut ? t("membership.filterOptedOut") : t("membership.filterListed"), printListLabel(member.listOptOut));
+		return screenPrint(!member.email ? t("membership.filterMissingEmail") : !member.emailValid ? t("membership.filterInvalidEmail") : t("membership.emailOk"), printEmailStatus(!member.email, !member.emailValid));
 	}
 
 	const columns = prefs.view === "parcels" ? prefs.parcelColumns : prefs.memberColumns;
 
 	return (
 		<div className="relative flex h-full min-h-0 flex-col">
+			<style>{ROSTER_PRINT_CSS}</style>
 			{headerTarget && createPortal(
 				<HeaderSearch value={search} onChange={setSearch} label={t("common.search")} />,
 				headerTarget,
@@ -209,7 +237,7 @@ export default function MembershipPage() {
 					<h1 className="text-xl font-normal text-fg max-md:text-lg">{t("membership.roster")}</h1>
 					<Button type="button" variant="outline" className="print:hidden" onClick={() => window.print()}><Printer size={16} />{t("membership.print")}</Button>
 				</div>
-				<div className="mx-auto w-full max-w-6xl space-y-6 px-5 py-6">
+				<div className="membership-roster-print mx-auto w-full max-w-6xl space-y-6 px-5 py-6 print:max-w-none print:space-y-2 print:px-0 print:py-2">
 					<div className="grid gap-2 md:grid-cols-2 print:hidden">
 						<Select value={prefs.view} onChange={(event) => { setPrefs((current) => ({ ...current, view: event.target.value === "members" ? "members" : "parcels" })); setSaved(""); }}>
 							<option value="parcels">{t("membership.viewParcels")}</option>
@@ -272,16 +300,16 @@ export default function MembershipPage() {
 					) : (
 						<Table>
 							<thead>
-								<tr>{columns.map((column) => <th key={column}>{columnLabel(t, column)}</th>)}</tr>
+								<tr>{columns.map((column) => <th key={column}>{screenPrint(columnLabel(t, column), printColumnLabel(column))}</th>)}</tr>
 							</thead>
 							<tbody>
 								{prefs.view === "parcels" ? parcelRows.map((parcel) => (
 									<tr key={parcel.id} className="cursor-pointer" onClick={() => router.push(`/membership/parcel/${parcel.id}${asOf ? `?asOf=${encodeURIComponent(asOf)}` : ""}`)}>
-										{prefs.parcelColumns.map((column) => <td key={column}>{parcelCell(parcel, column)}</td>)}
+										{prefs.parcelColumns.map((column) => <td key={column} className={rosterCellClass(column)}>{parcelCell(parcel, column)}</td>)}
 									</tr>
 								)) : memberRows.map((member) => (
 									<tr key={member.id} className="cursor-pointer" onClick={() => router.push(`/membership/parcel/${member.parcelId}?person=${encodeURIComponent(member.id)}${asOf ? `&asOf=${encodeURIComponent(asOf)}` : ""}`)}>
-										{prefs.memberColumns.map((column) => <td key={column}>{memberCell(member, column)}</td>)}
+										{prefs.memberColumns.map((column) => <td key={column} className={rosterCellClass(column)}>{memberCell(member, column)}</td>)}
 									</tr>
 								))}
 							</tbody>
